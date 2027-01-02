@@ -42,7 +42,25 @@ function calcBPM(d,sr){
     const s=val(l)+0.5*val(2*l);
     if(s>best){best=s;bpm=b}
   }
-  return bpm?Math.round(bpm):'?';
+  if(!bpm)return null;
+  const L=fps*60/bpm;let fase=0,max=-1;
+  for(let o=0;o<L;o++){let s=0;for(let k=o;k<env.length;k+=L)s+=env[Math.floor(k)];if(s>max){max=s;fase=o}}
+  return {bpm,fase:fase/fps};
+}
+function sync(i){
+  const eu=decks[i],o=decks[1-i];
+  if(!eu.info||!o.info)return alert('Carrega música nos dois leitores e espera pelo BPM.');
+  const alvo=o.info.bpm*o.a.playbackRate;
+  let r=alvo/eu.info.bpm;
+  while(r>1.5)r/=2; while(r<0.67)r*=2;
+  eu.a.preservesPitch=true;eu.a.playbackRate=r;eu.mostra();
+  if(eu.a.paused||o.a.paused)return;
+  // alinhar: pôr este leitor no mesmo ponto da batida que o outro
+  const pb=60/eu.info.bpm, po=60/o.info.bpm;
+  const f=((o.a.currentTime-o.info.fase)/po%1+1)%1;
+  const meu=((eu.a.currentTime-eu.info.fase)/pb%1+1)%1;
+  let d=f-meu; if(d>.5)d--; if(d<-.5)d++;
+  eu.a.currentTime=Math.max(0,eu.a.currentTime+d*pb);
 }
 function mistura(){
   const x=+$('#x').value;
@@ -52,24 +70,29 @@ function mistura(){
 ['A','B'].forEach((n,i)=>{
   const el=document.createElement('div');
   el.className='deck';el.style.setProperty('--c',i?'#ff7a45':'#3fd0ff');
-  el.innerHTML=`<b>Leitor ${n}</b><div class="n">Sem música</div><div class="bpm">--</div><div class="s">BPM</div><div class="t">0:00</div><input class="pos" type="range" min="0" max="1000" value="0"><button class="play">▶ Play</button><label class="l">Escolher música<input type="file" accept="audio/*" hidden></label>`;
+  el.innerHTML=`<b>Leitor ${n}</b><div class="n">Sem música</div><div class="bpm">--</div><div class="s">BPM</div><div class="t">0:00</div><input class="pos" type="range" min="0" max="1000" value="0"><button class="play">▶ Play</button><button class="sync">Sync</button><button class="orig">Velocidade normal</button><label class="l">Escolher música<input type="file" accept="audio/*" hidden></label>`;
   $('.decks').appendChild(el);
   const q=s=>el.querySelector(s), a=new Audio();
   let vez=0;
-  decks.push({a});
+  const d={a,info:null};
+  d.mostra=()=>{q('.bpm').textContent=d.info?Math.round(d.info.bpm*a.playbackRate):'?'};
+  decks.push(d);
+  q('.sync').onclick=()=>sync(i);
+  q('.orig').onclick=()=>{a.playbackRate=1;d.mostra()};
   q('input[type=file]').onchange=async e=>{
     const f=e.target.files[0];if(!f)return;
     const minha=++vez;
     URL.revokeObjectURL(a.src);a.src=URL.createObjectURL(f);
-    q('.n').textContent=f.name;q('.bpm').textContent='...';mistura();
-    let bpm='?';
+    q('.n').textContent=f.name;q('.bpm').textContent='...';d.info=null;mistura();
+    let info=null;
     try{
       const ctx=new OfflineAudioContext(1,1,22050);
       const buf=await ctx.decodeAudioData(await f.arrayBuffer());
       const sr=buf.sampleRate, ini=buf.duration>90?Math.floor(30*sr):0;
-      bpm=calcBPM(buf.getChannelData(0).subarray(ini,ini+60*sr),sr);
+      info=calcBPM(buf.getChannelData(0).subarray(ini,ini+60*sr),sr);
+      if(info)info.fase+=ini/sr;
     }catch(err){}
-    if(minha===vez)q('.bpm').textContent=bpm;
+    if(minha===vez){d.info=info;d.mostra()}
   };
   q('.play').onclick=()=>{if(!a.src)return alert('Escolhe primeiro uma música.');a.paused?a.play():a.pause()};
   a.onplay=()=>q('.play').textContent='⏸ Pausa';
